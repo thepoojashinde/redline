@@ -29,6 +29,7 @@ export const AnalysisResultSchema = z.object({
     .describe("2-3 crisp sentences summarizing the document's main risks."),
   overallRisk: RiskSeveritySchema,
   flags: z.array(RiskFlagSchema),
+  matchedRulesCount: z.number().int().min(0).optional(),
 });
 
 export const AnalyzeRequestSchema = z.object({

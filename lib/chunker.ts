@@ -251,9 +251,16 @@ export function mergeAnalysisResults(
     "low"
   );
 
+  const matchedRuleCounts = results
+    .map((result) => result.matchedRulesCount)
+    .filter((count): count is number => typeof count === "number");
+  const matchedRulesCount =
+    matchedRuleCounts.length > 0 ? Math.max(...matchedRuleCounts) : undefined;
+
   return {
     summary: buildUnifiedSummary(results, normalizedFlags, overallRisk),
     overallRisk,
     flags: normalizedFlags,
+    ...(matchedRulesCount !== undefined ? { matchedRulesCount } : {}),
   };
 }

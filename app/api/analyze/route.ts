@@ -5,6 +5,11 @@ import {
   AnalysisResultSchema,
   AnalyzeRequestSchema,
 } from "@/lib/schema";
+import {
+  formatPlaybookForPrompt,
+  retrieveRelevantRules,
+  type ClauseRule,
+} from "@/lib/clausePlaybook";
 import type { DocumentTypeId } from "@/lib/types";
 
 const DOC_TYPE_PROMPTS: Record<
@@ -33,10 +38,13 @@ const DOC_TYPE_PROMPTS: Record<
   },
 };
 
-function buildSystemInstruction(docType: DocumentTypeId): string {
+function buildSystemInstruction(
+  docType: DocumentTypeId,
+  matchedRules: ClauseRule[]
+): string {
   const { label, focusAreas } = DOC_TYPE_PROMPTS[docType];
 
-  return [
+  const baseLines = [
     `You are Redline, a sharp, practical contract analyst reviewing a ${label} on behalf of the signing individual (tenant, candidate/intern, freelancer, or end user).`,
     `Prioritize spotting genuinely risky, one-sided, hidden, or unusual clauses related to: ${focusAreas}`,
     "Rules:",
@@ -51,14 +59,24 @@ function buildSystemInstruction(docType: DocumentTypeId): string {
     "- For each flag: keep `category` concise (2-4 words), `plainEnglish` clear and jargon-free, `whyUnusual` specific about what makes it unfair or outside the norm, and `negotiationTip` concrete and actionable (including suggested replacement language or what to ask).",
     "- If the text is genuinely fair and contains no notable risks, return `flags: []` and `overallRisk: 'low'`.",
     "- Do not claim to provide formal legal advice.",
+  ];
+
+  if (matchedRules.length === 0) {
+    return baseLines.join("\n");
+  }
+
+  return [
+    ...baseLines,
+    "",
+    "Reference Clause Benchmarks (authoritative Indian & standard contract playbook — ground `whyUnusual` and `negotiationTip` in these ONLY when the contract text actually exhibits the red flag; never invent clauses not present in the document):",
+    formatPlaybookForPrompt(matchedRules),
   ].join("\n");
 }
 
 function getGeminiResponseJsonSchema(): Record<string, unknown> {
-  const schema = z.toJSONSchema(AnalysisResultSchema) as Record<
-    string,
-    unknown
-  >;
+  const schema = z.toJSONSchema(
+    AnalysisResultSchema.omit({ matchedRulesCount: true })
+  ) as Record<string, unknown>;
   delete schema.$schema;
   return schema;
 }
@@ -125,9 +143,9 @@ export async function POST(request: Request) {
   }
 
   const { text, docType } = parsedRequest.data;
+  const matchedRules = retrieveRelevantRules(text, 8, docType);
   const ai = new GoogleGenAI({ apiKey });
   const model = "gemini-3.5-flash-lite";
-  ;
 
   try {
     const response = await ai.models.generateContent({
@@ -139,7 +157,7 @@ export async function POST(request: Request) {
         "--- END CONTRACT TEXT ---",
       ].join("\n\n"),
       config: {
-        systemInstruction: buildSystemInstruction(docType),
+        systemInstruction: buildSystemInstruction(docType, matchedRules),
         temperature: 0.2,
         responseMimeType: "application/json",
         responseJsonSchema: getGeminiResponseJsonSchema(),
@@ -181,7 +199,13 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json(validated.data, { status: 200 });
+    return NextResponse.json(
+      {
+        ...validated.data,
+        matchedRulesCount: matchedRules.length,
+      },
+      { status: 200 }
+    );
   } catch (error) {
     if (isRateLimitError(error)) {
       return NextResponse.json(

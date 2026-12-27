@@ -383,6 +383,29 @@ export function RiskResults({
             <p className="mt-2 text-sm leading-relaxed text-slate-800">
               {result.summary}
             </p>
+            {typeof result.matchedRulesCount === "number" &&
+              result.matchedRulesCount > 0 && (
+                <div className="mt-3 flex items-center">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                    <svg
+                      className="h-3 w-3 text-slate-400"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                    </svg>
+                    Grounded against {result.matchedRulesCount} contract{" "}
+                    {result.matchedRulesCount === 1
+                      ? "benchmark"
+                      : "benchmarks"}
+                  </span>
+                </div>
+              )}
           </div>
 
           {sortedFlags.length === 0 ? (
