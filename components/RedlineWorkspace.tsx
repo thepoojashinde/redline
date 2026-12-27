@@ -1,14 +1,21 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { DOCUMENT_TYPES, type DocumentTypeId } from "@/lib/types";
 import type { AnalysisResult } from "@/lib/schema";
 import {
   extractTextFromPdf,
+  extractTextFromScannedPdf,
   type PdfExtractionResult,
+  type ScannedPdfOcrProgress,
 } from "@/lib/pdfParser";
-import { scrubPii, type PiiCounts } from "@/lib/piiScrubber";
+import { extractTextFromImage } from "@/lib/ocrParser";
+import {
+  parseExtraMaskTerms,
+  scrubPii,
+  type PiiCounts,
+} from "@/lib/piiScrubber";
 import { chunkText, mergeAnalysisResults } from "@/lib/chunker";
 import {
   computeAnalysisCacheKey,
@@ -16,7 +23,7 @@ import {
   writeCachedAnalysis,
 } from "@/lib/cache";
 import { DocumentTypeSelector } from "./DocumentTypeSelector";
-import { PdfDropzone } from "./PdfDropzone";
+import { isImageFile, PdfDropzone } from "./PdfDropzone";
 import { PasteTextArea } from "./PasteTextArea";
 import { DocumentViewer } from "./DocumentViewer";
 import { RiskEmptyState } from "./RiskEmptyState";
@@ -30,10 +37,51 @@ function formatPiiSummary(counts: PiiCounts): string {
   if (counts.phones > 0) {
     parts.push(`${counts.phones} ${counts.phones === 1 ? "phone" : "phones"}`);
   }
+  if (counts.pans > 0) {
+    parts.push(`${counts.pans} PAN`);
+  }
+  if (counts.aadhaars > 0) {
+    parts.push(`${counts.aadhaars} Aadhaar`);
+  }
+  if (counts.ifscs > 0) {
+    parts.push(`${counts.ifscs} IFSC`);
+  }
   if (counts.ids > 0) {
     parts.push(`${counts.ids} ${counts.ids === 1 ? "ID" : "IDs"}`);
   }
+  if (counts.names > 0) {
+    parts.push(`${counts.names} ${counts.names === 1 ? "name" : "names"}`);
+  }
+  if (counts.addresses > 0) {
+    parts.push(
+      `${counts.addresses} ${counts.addresses === 1 ? "address" : "addresses"}`
+    );
+  }
+  if (counts.custom > 0) {
+    parts.push(`${counts.custom} custom`);
+  }
   return parts.join(", ");
+}
+
+const SCRUB_TOKEN_SPLIT_REGEX =
+  /(\[(?:EMAIL|PHONE|PAN|AADHAAR|IFSC|ID|NAME|ADDRESS|REDACTED)_\d+\])/g;
+const SCRUB_TOKEN_TEST_REGEX =
+  /^\[(?:EMAIL|PHONE|PAN|AADHAAR|IFSC|ID|NAME|ADDRESS|REDACTED)_\d+\]$/;
+
+function renderScrubbedPreview(text: string): ReactNode[] {
+  return text.split(SCRUB_TOKEN_SPLIT_REGEX).map((part, index) => {
+    if (SCRUB_TOKEN_TEST_REGEX.test(part)) {
+      return (
+        <span
+          key={`tok-${index}`}
+          className="rounded bg-red-50 px-1 py-0.5 font-semibold text-red-700 ring-1 ring-inset ring-red-200/80"
+        >
+          {part}
+        </span>
+      );
+    }
+    return <span key={`txt-${index}`}>{part}</span>;
+  });
 }
 
 export function RedlineWorkspace() {
@@ -44,8 +92,13 @@ export function RedlineWorkspace() {
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState("");
-  const [textFromPdf, setTextFromPdf] = useState(false);
+  const [textSourceLabel, setTextSourceLabel] = useState<string | null>(null);
+  const [imageOcrProgress, setImageOcrProgress] = useState<number | null>(null);
+  const [pdfOcrProgress, setPdfOcrProgress] =
+    useState<ScannedPdfOcrProgress | null>(null);
   const [maskPii, setMaskPii] = useState(true);
+  const [extraMaskInput, setExtraMaskInput] = useState("");
+  const [showScrubbedPreview, setShowScrubbedPreview] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(
     null
@@ -66,11 +119,25 @@ export function RedlineWorkspace() {
     DOCUMENT_TYPES.find((item) => item.id === documentType) ??
     DOCUMENT_TYPES[0];
 
-  const scrubResult = useMemo(() => scrubPii(pastedText), [pastedText]);
+  const extraMaskTerms = useMemo(
+    () => parseExtraMaskTerms(extraMaskInput),
+    [extraMaskInput]
+  );
+
+  const scrubResult = useMemo(
+    () => scrubPii(pastedText, { extraTerms: extraMaskTerms }),
+    [pastedText, extraMaskTerms]
+  );
   const totalPiiCount =
     scrubResult.counts.emails +
     scrubResult.counts.phones +
-    scrubResult.counts.ids;
+    scrubResult.counts.pans +
+    scrubResult.counts.aadhaars +
+    scrubResult.counts.ifscs +
+    scrubResult.counts.ids +
+    scrubResult.counts.names +
+    scrubResult.counts.addresses +
+    scrubResult.counts.custom;
   const piiSummary = formatPiiSummary(scrubResult.counts);
 
   const hasText = pastedText.trim().length > 0;
@@ -99,13 +166,15 @@ export function RedlineWorkspace() {
     setAnalysisError(null);
     setPdfError(null);
     setPdfResult(null);
+    setImageOcrProgress(null);
+    setPdfOcrProgress(null);
 
     if (!file) {
       setUploadedFile(null);
       setIsParsingPdf(false);
-      if (textFromPdf) {
+      if (textSourceLabel !== null) {
         setPastedText("");
-        setTextFromPdf(false);
+        setTextSourceLabel(null);
         resetAnalysis();
       }
       return;
@@ -114,6 +183,45 @@ export function RedlineWorkspace() {
     setUploadedFile(file);
     setIsParsingPdf(true);
 
+    if (isImageFile(file)) {
+      setImageOcrProgress(0);
+      try {
+        const text = await extractTextFromImage(file, (progress) => {
+          if (parseRequestIdRef.current !== requestId) return;
+          setImageOcrProgress(progress);
+        });
+        if (parseRequestIdRef.current !== requestId) return;
+
+        setPdfResult({
+          text,
+          pageCount: 1,
+          charCount: text.length,
+          isLikelyScanned: text.trim().length < 50,
+        });
+
+        if (text.length > 0) {
+          setPastedText(text);
+          setTextSourceLabel("Extracted via OCR");
+          resetAnalysis();
+        } else if (textSourceLabel !== null) {
+          setPastedText("");
+          setTextSourceLabel(null);
+          resetAnalysis();
+        }
+      } catch {
+        if (parseRequestIdRef.current !== requestId) return;
+        setPdfError(
+          "Could not extract text from this image. Try a clearer photo or paste the text below."
+        );
+      } finally {
+        if (parseRequestIdRef.current === requestId) {
+          setIsParsingPdf(false);
+          setImageOcrProgress(null);
+        }
+      }
+      return;
+    }
+
     try {
       const result = await extractTextFromPdf(file);
       if (parseRequestIdRef.current !== requestId) return;
@@ -121,11 +229,11 @@ export function RedlineWorkspace() {
       setPdfResult(result);
       if (result.text.length > 0) {
         setPastedText(result.text);
-        setTextFromPdf(true);
+        setTextSourceLabel("Extracted from PDF");
         resetAnalysis();
-      } else if (textFromPdf) {
+      } else if (textSourceLabel !== null) {
         setPastedText("");
-        setTextFromPdf(false);
+        setTextSourceLabel(null);
         resetAnalysis();
       }
     } catch (error) {
@@ -143,9 +251,54 @@ export function RedlineWorkspace() {
     }
   };
 
+  const handleRunScannedPdfOcr = async () => {
+    if (!uploadedFile || isImageFile(uploadedFile) || isParsingPdf) return;
+
+    const requestId = parseRequestIdRef.current + 1;
+    parseRequestIdRef.current = requestId;
+    setAnalysisError(null);
+    setPdfError(null);
+    setImageOcrProgress(null);
+    setPdfOcrProgress({
+      page: 1,
+      totalPages: Math.min(pdfResult?.pageCount ?? 1, 5),
+      pageProgress: 0,
+      overallProgress: 0,
+    });
+    setIsParsingPdf(true);
+
+    try {
+      const result = await extractTextFromScannedPdf(
+        uploadedFile,
+        (progress) => {
+          if (parseRequestIdRef.current !== requestId) return;
+          setPdfOcrProgress(progress);
+        }
+      );
+      if (parseRequestIdRef.current !== requestId) return;
+
+      setPdfResult(result);
+      if (result.text.length > 0) {
+        setPastedText(result.text);
+        setTextSourceLabel("Extracted via OCR");
+        resetAnalysis();
+      }
+    } catch {
+      if (parseRequestIdRef.current !== requestId) return;
+      setPdfError(
+        "OCR failed on this PDF. Try uploading clearer photos or pasting the text below."
+      );
+    } finally {
+      if (parseRequestIdRef.current === requestId) {
+        setIsParsingPdf(false);
+        setPdfOcrProgress(null);
+      }
+    }
+  };
+
   const handleTextChange = (nextText: string) => {
     setPastedText(nextText);
-    setTextFromPdf(false);
+    setTextSourceLabel(null);
     setAnalysisError(null);
   };
 
@@ -279,6 +432,9 @@ export function RedlineWorkspace() {
             isParsing={isParsingPdf}
             extractionResult={pdfResult}
             extractionError={pdfError}
+            imageOcrProgress={imageOcrProgress}
+            pdfOcrProgress={pdfOcrProgress}
+            onRunScannedPdfOcr={() => void handleRunScannedPdfOcr()}
           />
 
           <div className="relative flex items-center justify-center">
@@ -302,7 +458,7 @@ export function RedlineWorkspace() {
             <PasteTextArea
               value={pastedText}
               onChange={handleTextChange}
-              sourceLabel={textFromPdf ? "Extracted from PDF" : null}
+              sourceLabel={textSourceLabel}
               onViewHighlights={
                 analysisResult ? () => setIsEditingText(false) : undefined
               }
@@ -310,74 +466,121 @@ export function RedlineWorkspace() {
           )}
 
           <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <svg
-                  className={`mt-0.5 h-4 w-4 shrink-0 transition-colors ${
-                    maskPii ? "text-red-600" : "text-slate-400"
-                  }`}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  {maskPii && <path d="m9 12 2 2 4-4" />}
-                </svg>
-                <div className="min-w-0 space-y-1">
-                  <label
-                    htmlFor="mask-pii-toggle"
-                    className="block cursor-pointer text-xs font-medium text-slate-800"
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <svg
+                    className={`mt-0.5 h-4 w-4 shrink-0 transition-colors ${
+                      maskPii ? "text-red-600" : "text-slate-400"
+                    }`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    Mask personal info before analyzing
-                  </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {totalPiiCount > 0 ? (
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
-                          maskPii
-                            ? "border-red-200/80 bg-red-50 text-red-700"
-                            : "border-amber-200 bg-amber-50 text-amber-800"
-                        }`}
-                      >
-                        {piiSummary} {maskPii ? "masked" : "unmasked"}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-slate-400">
-                        {maskPii
-                          ? hasText
-                            ? "No personal info detected"
-                            : "Hides emails, phones & IDs"
-                          : "Masking turned off"}
-                      </span>
-                    )}
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    {maskPii && <path d="m9 12 2 2 4-4" />}
+                  </svg>
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="mask-pii-toggle"
+                      className="block cursor-pointer text-xs font-medium text-slate-800"
+                    >
+                      Mask personal info before analyzing
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {totalPiiCount > 0 ? (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                            maskPii
+                              ? "border-red-200/80 bg-red-50 text-red-700"
+                              : "border-amber-200 bg-amber-50 text-amber-800"
+                          }`}
+                        >
+                          {piiSummary} {maskPii ? "masked" : "unmasked"}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          {maskPii
+                            ? hasText
+                              ? "No personal info detected"
+                              : "Emails, phones, PAN, Aadhaar, IFSC, names & addresses"
+                            : "Masking turned off"}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
+
+                <button
+                  id="mask-pii-toggle"
+                  type="button"
+                  role="switch"
+                  aria-checked={maskPii}
+                  onClick={() => {
+                    setMaskPii((prev) => !prev);
+                    setAnalysisError(null);
+                  }}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 focus-visible:ring-offset-1 ${
+                    maskPii ? "bg-slate-900" : "bg-slate-200"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                      maskPii ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
               </div>
 
-              <button
-                id="mask-pii-toggle"
-                type="button"
-                role="switch"
-                aria-checked={maskPii}
-                onClick={() => {
-                  setMaskPii((prev) => !prev);
-                  setAnalysisError(null);
-                }}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 focus-visible:ring-offset-1 ${
-                  maskPii ? "bg-slate-900" : "bg-slate-200"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                    maskPii ? "translate-x-4" : "translate-x-0"
-                  }`}
-                />
-              </button>
+              {maskPii && (
+                <div className="space-y-2 border-t border-slate-200/70 pt-2.5">
+                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      value={extraMaskInput}
+                      onChange={(event) => {
+                        setExtraMaskInput(event.target.value);
+                        setAnalysisError(null);
+                      }}
+                      placeholder="Extra words to mask (comma-separated)"
+                      aria-label="Extra words to mask"
+                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-red-400 focus:outline-none focus:ring-2 focus:ring-red-500/15"
+                    />
+                    {hasText && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowScrubbedPreview((prev) => !prev)
+                        }
+                        className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900"
+                      >
+                        {showScrubbedPreview ? (
+                          <>
+                            <EyeOff className="h-3 w-3" aria-hidden="true" />
+                            <span>Hide preview</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            <span>Preview scrubbed text</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {showScrubbedPreview && hasText && (
+                    <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-700">
+                      {renderScrubbedPreview(scrubResult.scrubbedText)}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-slate-500">
@@ -430,7 +633,9 @@ export function RedlineWorkspace() {
                 <>
                   <span>
                     {isParsingPdf
-                      ? "Extracting PDF..."
+                      ? pdfOcrProgress !== null || imageOcrProgress !== null
+                        ? "Running OCR..."
+                        : "Extracting PDF..."
                       : "Analyze for Red Flags"}
                   </span>
                   {!isParsingPdf && (
