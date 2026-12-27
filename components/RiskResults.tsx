@@ -714,6 +714,41 @@ export function RiskResults({
               })}
             </div>
           )}
+
+          {result.missingClauses && result.missingClauses.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex items-center gap-2">
+                <svg
+                  className="h-4 w-4 shrink-0 text-slate-500"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                  <path d="M12 17h.01" />
+                </svg>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+                  Worth Clarifying (Not Mentioned)
+                </h3>
+              </div>
+              <ul className="mt-2.5 space-y-1.5 pl-1 text-xs leading-relaxed text-slate-600">
+                {result.missingClauses.map((item, index) => (
+                  <li key={`missing-${index}`} className="flex items-start gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       ) : null}
 

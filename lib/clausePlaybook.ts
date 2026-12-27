@@ -130,6 +130,29 @@ export const CLAUSE_PLAYBOOK: ClauseRule[] = [
       "Require at least 24 hours' prior written notice and tenant presence/consent for inspections or viewings, limiting unannounced entry strictly to genuine emergencies (fire, flooding, safety hazard).",
   },
   {
+    id: "rent-late-fee-penalty",
+    category: "Late Fee & Daily Penalty",
+    docTypes: ["rent-agreement", "freelance-contract", "terms-of-service"],
+    keywords: [
+      "late fee",
+      "per day",
+      "penalty",
+      "interest",
+      "delayed payment",
+      "default",
+      "overdue",
+      "late payment",
+      "daily fine",
+    ],
+    riskLevel: "high",
+    benchmark:
+      "Standard Indian leases allow a 3–5 day grace period and a modest capped fee or reasonable interest rather than uncapped daily penalties (which may be scrutinized as unreasonable penalties under Section 74 of the Indian Contract Act, 1872).",
+    redFlagSignal:
+      "Imposes uncapped per-day late fees (e.g., ₹500–₹1,000/day), steep compounding interest, or instant default penalties with no grace period.",
+    negotiationStandard:
+      "Add a 3–5 day grace period and replace uncapped daily fines with a modest capped late fee or reasonable interest (e.g., 1%–1.5%/month on the overdue amount only), capped below punitive thresholds.",
+  },
+  {
     id: "rent-maintenance-ambiguity",
     category: "Maintenance & Repair Ambiguity",
     docTypes: ["rent-agreement"],

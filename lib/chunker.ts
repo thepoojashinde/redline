@@ -251,6 +251,19 @@ export function mergeAnalysisResults(
     "low"
   );
 
+  const missingClauses: string[] = [];
+  const seenMissing = new Set<string>();
+  for (const result of results) {
+    for (const clause of result.missingClauses ?? []) {
+      const normalized = normalizeQuoteForDedup(clause);
+      if (!normalized || seenMissing.has(normalized)) continue;
+      seenMissing.add(normalized);
+      missingClauses.push(clause.trim());
+      if (missingClauses.length >= 5) break;
+    }
+    if (missingClauses.length >= 5) break;
+  }
+
   const matchedRuleCounts = results
     .map((result) => result.matchedRulesCount)
     .filter((count): count is number => typeof count === "number");
@@ -261,6 +274,7 @@ export function mergeAnalysisResults(
     summary: buildUnifiedSummary(results, normalizedFlags, overallRisk),
     overallRisk,
     flags: normalizedFlags,
+    ...(missingClauses.length > 0 ? { missingClauses } : {}),
     ...(matchedRulesCount !== undefined ? { matchedRulesCount } : {}),
   };
 }

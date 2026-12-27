@@ -29,6 +29,13 @@ export const AnalysisResultSchema = z.object({
     .describe("2-3 crisp sentences summarizing the document's main risks."),
   overallRisk: RiskSeveritySchema,
   flags: z.array(RiskFlagSchema),
+  missingClauses: z
+    .array(z.string().min(1))
+    .max(5)
+    .optional()
+    .describe(
+      "3-5 critical standard clauses omitted from this document type."
+    ),
   matchedRulesCount: z.number().int().min(0).optional(),
 });
 
