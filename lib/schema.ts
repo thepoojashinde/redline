@@ -43,7 +43,31 @@ export const AnalyzeRequestSchema = z.object({
   docType: DocumentTypeSchema,
 });
 
+export const NegotiateToneSchema = z.enum(["polite", "firm"]);
+
+export const NegotiateRequestSchema = z.object({
+  docType: DocumentTypeSchema,
+  exactQuote: z.string().trim().min(1, "Clause quote is required.").max(4_000),
+  plainEnglish: z.string().trim().min(1).max(2_000),
+  negotiationTip: z.string().trim().min(1).max(2_000),
+  tone: NegotiateToneSchema,
+});
+
+export const NegotiateResponseSchema = z.object({
+  subject: z
+    .string()
+    .min(1)
+    .describe("Concise, professional email subject line."),
+  body: z
+    .string()
+    .min(1)
+    .describe("Ready-to-send email body addressing the specific clause."),
+});
+
 export type RiskSeverity = z.infer<typeof RiskSeveritySchema>;
 export type RiskFlag = z.infer<typeof RiskFlagSchema>;
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
 export type AnalyzeRequest = z.infer<typeof AnalyzeRequestSchema>;
+export type NegotiateTone = z.infer<typeof NegotiateToneSchema>;
+export type NegotiateRequest = z.infer<typeof NegotiateRequestSchema>;
+export type NegotiateResponse = z.infer<typeof NegotiateResponseSchema>;

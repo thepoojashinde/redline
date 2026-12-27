@@ -11,6 +11,7 @@ import { scrubPii, type PiiCounts } from "@/lib/piiScrubber";
 import { DocumentTypeSelector } from "./DocumentTypeSelector";
 import { PdfDropzone } from "./PdfDropzone";
 import { PasteTextArea } from "./PasteTextArea";
+import { DocumentViewer } from "./DocumentViewer";
 import { RiskEmptyState } from "./RiskEmptyState";
 import { RiskResults } from "./RiskResults";
 
@@ -43,6 +44,9 @@ export function RedlineWorkspace() {
     null
   );
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [activeFlagId, setActiveFlagId] = useState<string | null>(null);
+  const [activeScrollTick, setActiveScrollTick] = useState(0);
+  const [isEditingText, setIsEditingText] = useState(true);
 
   const parseRequestIdRef = useRef(0);
 
@@ -59,6 +63,21 @@ export function RedlineWorkspace() {
 
   const hasText = pastedText.trim().length > 0;
   const canAnalyze = hasText && !isParsingPdf && !isAnalyzing;
+  const showDocumentViewer = Boolean(analysisResult && !isEditingText);
+
+  const handleSelectFlag = (flagId: string) => {
+    setActiveFlagId(flagId);
+    setActiveScrollTick((tick) => tick + 1);
+    if (analysisResult) {
+      setIsEditingText(false);
+    }
+  };
+
+  const resetAnalysis = () => {
+    setAnalysisResult(null);
+    setActiveFlagId(null);
+    setIsEditingText(true);
+  };
 
   const handleFileSelect = async (file: File | null) => {
     const requestId = parseRequestIdRef.current + 1;
@@ -73,7 +92,7 @@ export function RedlineWorkspace() {
       if (textFromPdf) {
         setPastedText("");
         setTextFromPdf(false);
-        setAnalysisResult(null);
+        resetAnalysis();
       }
       return;
     }
@@ -89,11 +108,11 @@ export function RedlineWorkspace() {
       if (result.text.length > 0) {
         setPastedText(result.text);
         setTextFromPdf(true);
-        setAnalysisResult(null);
+        resetAnalysis();
       } else if (textFromPdf) {
         setPastedText("");
         setTextFromPdf(false);
-        setAnalysisResult(null);
+        resetAnalysis();
       }
     } catch (error) {
       if (parseRequestIdRef.current !== requestId) return;
@@ -122,7 +141,7 @@ export function RedlineWorkspace() {
     const textToSend = maskPii ? scrubResult.scrubbedText : pastedText;
     setIsAnalyzing(true);
     setAnalysisError(null);
-    setAnalysisResult(null);
+    resetAnalysis();
 
     try {
       const response = await fetch("/api/analyze", {
@@ -161,6 +180,7 @@ export function RedlineWorkspace() {
       }
 
       setAnalysisResult(payload);
+      setIsEditingText(false);
     } catch {
       setAnalysisError(
         "Could not reach the analysis service. Check your connection and try again."
@@ -192,7 +212,7 @@ export function RedlineWorkspace() {
             onChange={(nextType) => {
               setDocumentType(nextType);
               setAnalysisError(null);
-              setAnalysisResult(null);
+              resetAnalysis();
             }}
           />
 
@@ -213,11 +233,26 @@ export function RedlineWorkspace() {
             </span>
           </div>
 
-          <PasteTextArea
-            value={pastedText}
-            onChange={handleTextChange}
-            sourceLabel={textFromPdf ? "Extracted from PDF" : null}
-          />
+          {showDocumentViewer && analysisResult ? (
+            <DocumentViewer
+              text={pastedText}
+              flags={analysisResult.flags}
+              activeFlagId={activeFlagId}
+              activeScrollTick={activeScrollTick}
+              replacements={maskPii ? scrubResult.replacements : undefined}
+              onSelectFlag={handleSelectFlag}
+              onEditText={() => setIsEditingText(true)}
+            />
+          ) : (
+            <PasteTextArea
+              value={pastedText}
+              onChange={handleTextChange}
+              sourceLabel={textFromPdf ? "Extracted from PDF" : null}
+              onViewHighlights={
+                analysisResult ? () => setIsEditingText(false) : undefined
+              }
+            />
+          )}
 
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
@@ -366,6 +401,9 @@ export function RedlineWorkspace() {
               documentType={selectedOption}
               result={analysisResult}
               isLoading={isAnalyzing}
+              activeFlagId={activeFlagId}
+              activeScrollTick={activeScrollTick}
+              onSelectFlag={handleSelectFlag}
             />
           ) : (
             <RiskEmptyState documentType={selectedOption} hasInput={hasText} />

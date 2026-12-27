@@ -29,3 +29,19 @@ body {
   background-color: #fee2e2;
   color: #7f1d1d;
 }
+
+@keyframes highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+}
+
+.animate-highlight-pulse {
+  animation: highlight-pulse 900ms ease-out 2;
+}

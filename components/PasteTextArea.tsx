@@ -4,12 +4,14 @@ interface PasteTextAreaProps {
   value: string;
   onChange: (value: string) => void;
   sourceLabel?: string | null;
+  onViewHighlights?: () => void;
 }
 
 export function PasteTextArea({
   value,
   onChange,
   sourceLabel,
+  onViewHighlights,
 }: PasteTextAreaProps) {
   const trimmed = value.trim();
   const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
@@ -31,7 +33,16 @@ export function PasteTextArea({
           )}
         </div>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-[11px] text-slate-400">
+          {onViewHighlights && (
+            <button
+              type="button"
+              onClick={onViewHighlights}
+              className="whitespace-nowrap text-[11px] font-medium text-red-600 transition-colors hover:text-red-700"
+            >
+              View highlights
+            </button>
+          )}
+          <span className="whitespace-nowrap font-mono text-[11px] text-slate-400">
             {wordCount.toLocaleString()} {wordCount === 1 ? "word" : "words"}
           </span>
           {value.length > 0 && (
