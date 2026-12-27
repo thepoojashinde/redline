@@ -109,7 +109,7 @@ export async function POST(request: Request) {
     parsedRequest.data;
 
   const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = "gemini-3.5-flash-lite";
 
   try {
     const response = await ai.models.generateContent({
@@ -133,6 +133,7 @@ export async function POST(request: Request) {
 
     const responseText = response.text;
     if (!responseText || responseText.trim().length === 0) {
+      console.error("[/api/negotiate] Gemini returned an empty response:", response);
       return NextResponse.json(
         { error: "Gemini returned an empty draft. Please try again." },
         { status: 502 }
@@ -142,7 +143,12 @@ export async function POST(request: Request) {
     let candidateJson: unknown;
     try {
       candidateJson = parseJsonResponse(responseText);
-    } catch {
+    } catch (parseError) {
+      console.error(
+        "[/api/negotiate] Failed to parse Gemini JSON response:",
+        parseError,
+        responseText
+      );
       return NextResponse.json(
         { error: "Could not parse the generated email. Please try again." },
         { status: 502 }
@@ -151,14 +157,21 @@ export async function POST(request: Request) {
 
     const validated = NegotiateResponseSchema.safeParse(candidateJson);
     if (!validated.success) {
+      console.error(
+        "[/api/negotiate] Zod validation failed:",
+        validated.error.flatten(),
+        candidateJson
+      );
       return NextResponse.json(
-        { error: "The drafted email did not match the expected format." },
+        { error: "The drafted email did not match the expected format. Please try again." },
         { status: 502 }
       );
     }
 
     return NextResponse.json(validated.data, { status: 200 });
   } catch (error) {
+    console.error("[/api/negotiate] Gemini request failed:", error);
+
     if (isRateLimitError(error)) {
       return NextResponse.json(
         {
@@ -169,9 +182,16 @@ export async function POST(request: Request) {
       );
     }
 
-    console.error("[/api/negotiate] Gemini request failed:", error);
+    const detail =
+      error instanceof Error && error.message.trim().length > 0
+        ? error.message.trim()
+        : null;
     return NextResponse.json(
-      { error: "Failed to draft the negotiation email. Please try again." },
+      {
+        error: detail
+          ? `Failed to draft the negotiation email: ${detail}`
+          : "Failed to draft the negotiation email. Please try again.",
+      },
       { status: 500 }
     );
   }
