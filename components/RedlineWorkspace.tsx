@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { DOCUMENT_TYPES, type DocumentTypeId } from "@/lib/types";
+import type { AnalysisResult } from "@/lib/schema";
 import {
   extractTextFromPdf,
   type PdfExtractionResult,
@@ -11,6 +12,7 @@ import { DocumentTypeSelector } from "./DocumentTypeSelector";
 import { PdfDropzone } from "./PdfDropzone";
 import { PasteTextArea } from "./PasteTextArea";
 import { RiskEmptyState } from "./RiskEmptyState";
+import { RiskResults } from "./RiskResults";
 
 function formatPiiSummary(counts: PiiCounts): string {
   const parts: string[] = [];
@@ -36,7 +38,11 @@ export function RedlineWorkspace() {
   const [pastedText, setPastedText] = useState("");
   const [textFromPdf, setTextFromPdf] = useState(false);
   const [maskPii, setMaskPii] = useState(true);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(
+    null
+  );
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const parseRequestIdRef = useRef(0);
 
@@ -52,12 +58,12 @@ export function RedlineWorkspace() {
   const piiSummary = formatPiiSummary(scrubResult.counts);
 
   const hasText = pastedText.trim().length > 0;
-  const canAnalyze = hasText && !isParsingPdf;
+  const canAnalyze = hasText && !isParsingPdf && !isAnalyzing;
 
   const handleFileSelect = async (file: File | null) => {
     const requestId = parseRequestIdRef.current + 1;
     parseRequestIdRef.current = requestId;
-    setNotice(null);
+    setAnalysisError(null);
     setPdfError(null);
     setPdfResult(null);
 
@@ -67,6 +73,7 @@ export function RedlineWorkspace() {
       if (textFromPdf) {
         setPastedText("");
         setTextFromPdf(false);
+        setAnalysisResult(null);
       }
       return;
     }
@@ -82,9 +89,11 @@ export function RedlineWorkspace() {
       if (result.text.length > 0) {
         setPastedText(result.text);
         setTextFromPdf(true);
+        setAnalysisResult(null);
       } else if (textFromPdf) {
         setPastedText("");
         setTextFromPdf(false);
+        setAnalysisResult(null);
       }
     } catch (error) {
       if (parseRequestIdRef.current !== requestId) return;
@@ -104,21 +113,61 @@ export function RedlineWorkspace() {
   const handleTextChange = (nextText: string) => {
     setPastedText(nextText);
     setTextFromPdf(false);
-    setNotice(null);
+    setAnalysisError(null);
   };
 
-  const handleAnalyze = () => {
+  const handleAnalyze = async () => {
     if (!canAnalyze) return;
+
     const textToSend = maskPii ? scrubResult.scrubbedText : pastedText;
-    const privacyNote =
-      maskPii && totalPiiCount > 0
-        ? ` with ${piiSummary} masked`
-        : maskPii
-          ? " with PII masking enabled"
-          : " unmasked";
-    setNotice(
-      `UI preview ready (${textToSend.trim().length.toLocaleString()} chars prepared${privacyNote}) — connect an analysis endpoint to populate risk cards here.`
-    );
+    setIsAnalyzing(true);
+    setAnalysisError(null);
+    setAnalysisResult(null);
+
+    try {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: textToSend,
+          docType: documentType,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | AnalysisResult
+        | { error?: string }
+        | null;
+
+      if (!response.ok) {
+        const message =
+          payload && "error" in payload && typeof payload.error === "string"
+            ? payload.error
+            : `Analysis failed (HTTP ${response.status}). Please try again.`;
+        setAnalysisError(message);
+        return;
+      }
+
+      if (
+        !payload ||
+        !("summary" in payload) ||
+        !("overallRisk" in payload) ||
+        !("flags" in payload)
+      ) {
+        setAnalysisError(
+          "Received an unexpected response from the server. Please try again."
+        );
+        return;
+      }
+
+      setAnalysisResult(payload);
+    } catch {
+      setAnalysisError(
+        "Could not reach the analysis service. Check your connection and try again."
+      );
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   return (
@@ -142,7 +191,8 @@ export function RedlineWorkspace() {
             value={documentType}
             onChange={(nextType) => {
               setDocumentType(nextType);
-              setNotice(null);
+              setAnalysisError(null);
+              setAnalysisResult(null);
             }}
           />
 
@@ -225,7 +275,7 @@ export function RedlineWorkspace() {
                 aria-checked={maskPii}
                 onClick={() => {
                   setMaskPii((prev) => !prev);
-                  setNotice(null);
+                  setAnalysisError(null);
                 }}
                 className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 focus-visible:ring-offset-1 ${
                   maskPii ? "bg-slate-900" : "bg-slate-200"
@@ -246,32 +296,62 @@ export function RedlineWorkspace() {
               disabled={!canAnalyze}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white transition-all hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
             >
-              <span>
-                {isParsingPdf ? "Extracting PDF..." : "Analyze for Red Flags"}
-              </span>
-              {!isParsingPdf && (
-                <svg
-                  className="h-4 w-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 12h14" />
-                  <path d="m12 5 7 7-7 7" />
-                </svg>
+              {isAnalyzing ? (
+                <>
+                  <svg
+                    className="h-4 w-4 animate-spin"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="3"
+                    />
+                    <path
+                      className="opacity-90"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4z"
+                    />
+                  </svg>
+                  <span>Analyzing Clauses...</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {isParsingPdf
+                      ? "Extracting PDF..."
+                      : "Analyze for Red Flags"}
+                  </span>
+                  {!isParsingPdf && (
+                    <svg
+                      className="h-4 w-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
+                  )}
+                </>
               )}
             </button>
 
-            {notice && (
+            {analysisError && (
               <p
-                role="status"
-                className="rounded-lg border border-red-200/80 bg-red-50/60 px-3 py-2 text-center text-xs text-red-700"
+                role="alert"
+                className="rounded-lg border border-red-200/90 bg-red-50/70 px-3 py-2 text-center text-xs font-medium text-red-700"
               >
-                {notice}
+                {analysisError}
               </p>
             )}
           </div>
@@ -281,7 +361,15 @@ export function RedlineWorkspace() {
           aria-label="Analysis results"
           className="lg:sticky lg:top-24 lg:col-span-7"
         >
-          <RiskEmptyState documentType={selectedOption} hasInput={hasText} />
+          {isAnalyzing || analysisResult ? (
+            <RiskResults
+              documentType={selectedOption}
+              result={analysisResult}
+              isLoading={isAnalyzing}
+            />
+          ) : (
+            <RiskEmptyState documentType={selectedOption} hasInput={hasText} />
+          )}
         </section>
       </div>
     </main>

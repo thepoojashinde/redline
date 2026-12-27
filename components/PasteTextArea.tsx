@@ -25,7 +25,7 @@ export function PasteTextArea({
             3. Paste Contract Text
           </label>
           {sourceLabel && (
-            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+            <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
               {sourceLabel}
             </span>
           )}
