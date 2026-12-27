@@ -1,15 +1,30 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { DOCUMENT_TYPES, type DocumentTypeId } from "@/lib/types";
 import {
   extractTextFromPdf,
   type PdfExtractionResult,
 } from "@/lib/pdfParser";
+import { scrubPii, type PiiCounts } from "@/lib/piiScrubber";
 import { DocumentTypeSelector } from "./DocumentTypeSelector";
 import { PdfDropzone } from "./PdfDropzone";
 import { PasteTextArea } from "./PasteTextArea";
 import { RiskEmptyState } from "./RiskEmptyState";
+
+function formatPiiSummary(counts: PiiCounts): string {
+  const parts: string[] = [];
+  if (counts.emails > 0) {
+    parts.push(`${counts.emails} ${counts.emails === 1 ? "email" : "emails"}`);
+  }
+  if (counts.phones > 0) {
+    parts.push(`${counts.phones} ${counts.phones === 1 ? "phone" : "phones"}`);
+  }
+  if (counts.ids > 0) {
+    parts.push(`${counts.ids} ${counts.ids === 1 ? "ID" : "IDs"}`);
+  }
+  return parts.join(", ");
+}
 
 export function RedlineWorkspace() {
   const [documentType, setDocumentType] =
@@ -20,6 +35,7 @@ export function RedlineWorkspace() {
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [textFromPdf, setTextFromPdf] = useState(false);
+  const [maskPii, setMaskPii] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   const parseRequestIdRef = useRef(0);
@@ -27,6 +43,13 @@ export function RedlineWorkspace() {
   const selectedOption =
     DOCUMENT_TYPES.find((item) => item.id === documentType) ??
     DOCUMENT_TYPES[0];
+
+  const scrubResult = useMemo(() => scrubPii(pastedText), [pastedText]);
+  const totalPiiCount =
+    scrubResult.counts.emails +
+    scrubResult.counts.phones +
+    scrubResult.counts.ids;
+  const piiSummary = formatPiiSummary(scrubResult.counts);
 
   const hasText = pastedText.trim().length > 0;
   const canAnalyze = hasText && !isParsingPdf;
@@ -86,8 +109,15 @@ export function RedlineWorkspace() {
 
   const handleAnalyze = () => {
     if (!canAnalyze) return;
+    const textToSend = maskPii ? scrubResult.scrubbedText : pastedText;
+    const privacyNote =
+      maskPii && totalPiiCount > 0
+        ? ` with ${piiSummary} masked`
+        : maskPii
+          ? " with PII masking enabled"
+          : " unmasked";
     setNotice(
-      "UI preview ready — connect an analysis endpoint to populate risk cards here."
+      `UI preview ready (${textToSend.trim().length.toLocaleString()} chars prepared${privacyNote}) — connect an analysis endpoint to populate risk cards here.`
     );
   };
 
@@ -139,7 +169,77 @@ export function RedlineWorkspace() {
             sourceLabel={textFromPdf ? "Extracted from PDF" : null}
           />
 
-          <div className="space-y-2.5 pt-1">
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <svg
+                  className={`mt-0.5 h-4 w-4 shrink-0 transition-colors ${
+                    maskPii ? "text-red-600" : "text-slate-400"
+                  }`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  {maskPii && <path d="m9 12 2 2 4-4" />}
+                </svg>
+                <div className="min-w-0 space-y-1">
+                  <label
+                    htmlFor="mask-pii-toggle"
+                    className="block cursor-pointer text-xs font-medium text-slate-800"
+                  >
+                    Mask personal info before analyzing
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {totalPiiCount > 0 ? (
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          maskPii
+                            ? "border-red-200/80 bg-red-50 text-red-700"
+                            : "border-amber-200 bg-amber-50 text-amber-800"
+                        }`}
+                      >
+                        {piiSummary} {maskPii ? "masked" : "unmasked"}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">
+                        {maskPii
+                          ? hasText
+                            ? "No personal info detected"
+                            : "Hides emails, phones & IDs"
+                          : "Masking turned off"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                id="mask-pii-toggle"
+                type="button"
+                role="switch"
+                aria-checked={maskPii}
+                onClick={() => {
+                  setMaskPii((prev) => !prev);
+                  setNotice(null);
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 focus-visible:ring-offset-1 ${
+                  maskPii ? "bg-slate-900" : "bg-slate-200"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                    maskPii ? "translate-x-4" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleAnalyze}
