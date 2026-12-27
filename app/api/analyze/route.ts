@@ -126,7 +126,8 @@ export async function POST(request: Request) {
 
   const { text, docType } = parsedRequest.data;
   const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = "gemini-3.5-flash-lite";
+  ;
 
   try {
     const response = await ai.models.generateContent({

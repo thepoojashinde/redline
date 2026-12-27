@@ -10,10 +10,18 @@ import type {
 } from "@/lib/schema";
 import type { DocumentTypeOption } from "@/lib/types";
 
+interface ChunkProgress {
+  current: number;
+  total: number;
+}
+
 interface RiskResultsProps {
   documentType: DocumentTypeOption;
   result: AnalysisResult | null;
   isLoading: boolean;
+  chunkProgress?: ChunkProgress | null;
+  isFromCache?: boolean;
+  onRerunFresh?: () => void;
   activeFlagId: string | null;
   activeScrollTick: number;
   onSelectFlag: (flagId: string) => void;
@@ -92,6 +100,9 @@ export function RiskResults({
   documentType,
   result,
   isLoading,
+  chunkProgress,
+  isFromCache = false,
+  onRerunFresh,
   activeFlagId,
   activeScrollTick,
   onSelectFlag,
@@ -249,7 +260,9 @@ export function RiskResults({
           {isLoading ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-500">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
-              Scanning...
+              {chunkProgress && chunkProgress.total > 1
+                ? `Analyzing part ${chunkProgress.current} of ${chunkProgress.total}...`
+                : "Scanning..."}
             </span>
           ) : (
             <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600">
@@ -265,6 +278,36 @@ export function RiskResults({
 
       {isLoading ? (
         <div className="flex-1 space-y-4 p-6" aria-busy="true" aria-live="polite">
+          {chunkProgress && chunkProgress.total > 1 && (
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+                <span>
+                  Analyzing part {chunkProgress.current} of{" "}
+                  {chunkProgress.total}...
+                </span>
+                <span className="font-mono text-[11px] text-slate-500">
+                  {Math.round(
+                    ((chunkProgress.current - 1) / chunkProgress.total) * 100
+                  )}
+                  %
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-red-600 transition-all duration-300"
+                  style={{
+                    width: `${Math.max(
+                      8,
+                      Math.round(
+                        (chunkProgress.current / chunkProgress.total) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="animate-pulse rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <div className="flex items-center gap-2">
               <div className="h-5 w-20 rounded-full bg-slate-200" />
@@ -291,6 +334,35 @@ export function RiskResults({
         </div>
       ) : result ? (
         <div className="flex-1 space-y-5 p-6">
+          {isFromCache && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                <svg
+                  className="h-3.5 w-3.5 text-emerald-600"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+                </svg>
+                Loaded from local cache · 0 API calls used
+              </span>
+              {onRerunFresh && (
+                <button
+                  type="button"
+                  onClick={onRerunFresh}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                >
+                  Re-run fresh
+                </button>
+              )}
+            </div>
+          )}
+
           <div
             className={`rounded-xl border p-4 ${OVERALL_BANNER_STYLES[result.overallRisk]}`}
           >

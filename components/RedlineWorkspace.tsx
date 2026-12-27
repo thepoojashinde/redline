@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { ShieldCheck } from "lucide-react";
 import { DOCUMENT_TYPES, type DocumentTypeId } from "@/lib/types";
 import type { AnalysisResult } from "@/lib/schema";
 import {
@@ -8,6 +9,12 @@ import {
   type PdfExtractionResult,
 } from "@/lib/pdfParser";
 import { scrubPii, type PiiCounts } from "@/lib/piiScrubber";
+import { chunkText, mergeAnalysisResults } from "@/lib/chunker";
+import {
+  computeAnalysisCacheKey,
+  readCachedAnalysis,
+  writeCachedAnalysis,
+} from "@/lib/cache";
 import { DocumentTypeSelector } from "./DocumentTypeSelector";
 import { PdfDropzone } from "./PdfDropzone";
 import { PasteTextArea } from "./PasteTextArea";
@@ -47,6 +54,11 @@ export function RedlineWorkspace() {
   const [activeFlagId, setActiveFlagId] = useState<string | null>(null);
   const [activeScrollTick, setActiveScrollTick] = useState(0);
   const [isEditingText, setIsEditingText] = useState(true);
+  const [chunkProgress, setChunkProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [isFromCache, setIsFromCache] = useState(false);
 
   const parseRequestIdRef = useRef(0);
 
@@ -77,6 +89,8 @@ export function RedlineWorkspace() {
     setAnalysisResult(null);
     setActiveFlagId(null);
     setIsEditingText(true);
+    setChunkProgress(null);
+    setIsFromCache(false);
   };
 
   const handleFileSelect = async (file: File | null) => {
@@ -135,7 +149,7 @@ export function RedlineWorkspace() {
     setAnalysisError(null);
   };
 
-  const handleAnalyze = async () => {
+  const runAnalysis = async (bypassCache: boolean) => {
     if (!canAnalyze) return;
 
     const textToSend = maskPii ? scrubResult.scrubbedText : pastedText;
@@ -144,42 +158,78 @@ export function RedlineWorkspace() {
     resetAnalysis();
 
     try {
-      const response = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: textToSend,
-          docType: documentType,
-        }),
-      });
+      const cacheKey = await computeAnalysisCacheKey(documentType, textToSend);
 
-      const payload = (await response.json().catch(() => null)) as
-        | AnalysisResult
-        | { error?: string }
-        | null;
+      if (!bypassCache && cacheKey) {
+        const cached = readCachedAnalysis(cacheKey);
+        if (cached) {
+          setAnalysisResult(cached);
+          setIsFromCache(true);
+          setIsEditingText(false);
+          return;
+        }
+      }
 
-      if (!response.ok) {
-        const message =
-          payload && "error" in payload && typeof payload.error === "string"
-            ? payload.error
-            : `Analysis failed (HTTP ${response.status}). Please try again.`;
-        setAnalysisError(message);
+      const chunks = chunkText(textToSend);
+      if (chunks.length === 0) {
+        setAnalysisError("Please provide contract text to analyze.");
         return;
       }
 
-      if (
-        !payload ||
-        !("summary" in payload) ||
-        !("overallRisk" in payload) ||
-        !("flags" in payload)
-      ) {
-        setAnalysisError(
-          "Received an unexpected response from the server. Please try again."
-        );
-        return;
+      const chunkResults: AnalysisResult[] = [];
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        if (chunks.length > 1) {
+          setChunkProgress({ current: i + 1, total: chunks.length });
+        }
+
+        const response = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: chunks[i],
+            docType: documentType,
+          }),
+        });
+
+        const payload = (await response.json().catch(() => null)) as
+          | AnalysisResult
+          | { error?: string }
+          | null;
+
+        if (!response.ok) {
+          const message =
+            payload && "error" in payload && typeof payload.error === "string"
+              ? payload.error
+              : `Analysis failed (HTTP ${response.status}). Please try again.`;
+          setAnalysisError(
+            chunks.length > 1 ? `Part ${i + 1} of ${chunks.length}: ${message}` : message
+          );
+          return;
+        }
+
+        if (
+          !payload ||
+          !("summary" in payload) ||
+          !("overallRisk" in payload) ||
+          !("flags" in payload)
+        ) {
+          setAnalysisError(
+            "Received an unexpected response from the server. Please try again."
+          );
+          return;
+        }
+
+        chunkResults.push(payload);
       }
 
-      setAnalysisResult(payload);
+      const finalResult = mergeAnalysisResults(chunkResults);
+      if (cacheKey) {
+        writeCachedAnalysis(cacheKey, finalResult);
+      }
+
+      setAnalysisResult(finalResult);
+      setIsFromCache(false);
       setIsEditingText(false);
     } catch {
       setAnalysisError(
@@ -187,7 +237,12 @@ export function RedlineWorkspace() {
       );
     } finally {
       setIsAnalyzing(false);
+      setChunkProgress(null);
     }
+  };
+
+  const handleAnalyze = () => {
+    void runAnalysis(false);
   };
 
   return (
@@ -325,6 +380,18 @@ export function RedlineWorkspace() {
               </button>
             </div>
 
+            <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-slate-500">
+              <ShieldCheck
+                aria-hidden="true"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400"
+              />
+              <span>
+                PDFs are parsed locally in your browser and never stored by
+                Redline. Scrubbed text is sent to the Gemini API for
+                analysis—please avoid uploading highly confidential records.
+              </span>
+            </p>
+
             <button
               type="button"
               onClick={handleAnalyze}
@@ -353,7 +420,11 @@ export function RedlineWorkspace() {
                       d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4z"
                     />
                   </svg>
-                  <span>Analyzing Clauses...</span>
+                  <span>
+                    {chunkProgress && chunkProgress.total > 1
+                      ? `Analyzing part ${chunkProgress.current} of ${chunkProgress.total}...`
+                      : "Analyzing Clauses..."}
+                  </span>
                 </>
               ) : (
                 <>
@@ -401,6 +472,9 @@ export function RedlineWorkspace() {
               documentType={selectedOption}
               result={analysisResult}
               isLoading={isAnalyzing}
+              chunkProgress={chunkProgress}
+              isFromCache={isFromCache}
+              onRerunFresh={() => void runAnalysis(true)}
               activeFlagId={activeFlagId}
               activeScrollTick={activeScrollTick}
               onSelectFlag={handleSelectFlag}
